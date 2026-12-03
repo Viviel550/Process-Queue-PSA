@@ -1,131 +1,120 @@
-# Symulator algorytmów kolejkowania procesów (C++)
+# Symulator algorytmów kolejkowania procesów (C++17)
 
 Projekt: **„Analiza i optymalizacja algorytmów kolejkowania procesów z wykorzystaniem adaptacyjnego kwantu czasu”.**
 
 Program symuluje planowanie zadań na jednym procesorze i porównuje klasyczne algorytmy szeregowania z autorskim, adaptacyjnym algorytmem Round Robin. Czas jest symulowany liczbowo (bez `sleep()`), a wyniki eksperymentów są eksportowane do plików CSV.
 
-## Zawartość
+## Struktura projektu
 
-| Plik | Opis |
-|---|---|
-| `main.cpp` | Cały kod: model, algorytmy, metryki, generator, testy, demo, eksperymenty |
-| `results_*.csv` | Wyniki eksperymentów A–D (tworzone po uruchomieniu `experiments`) |
+```
+src/
+  main.cpp                        tylko parsowanie argumentów i wybór trybu
+  core/
+    process.h                     Process, RunResult
+    sim_config.h                  SimConfig (kara przełączenia)
+    context_switch.*              ContextSwitchTracker: liczenie przełączeń + kara czasowa
+    process_utils.*               sortByArrival, prepare
+    metrics.*                     Metrics, computeMetrics, sameMetrics
+    validate.*                    kontrola niezmienników harmonogramu
+  algorithms/
+    fcfs.*  sjf.*  srtf.*  priority.*
+    round_robin_engine.*          wspólny silnik RR (funkcja N -> q)
+    round_robin.*  adaptive_round_robin.*
+    algo_registry.*               struct Algo, defaultAlgos, makeRR, makeAdaptiveRR
+  generator/generator.*           Mix, generateProcesses
+  parallel/parallel_for.*         parallelFor, resolveThreadCount
+  experiments/
+    experiment_config.h           runs, baseSeed, threads, SimConfig
+    average_runs.*                średnia po zestawach (równolegle)
+    csv_output.*                  zapis CSV
+    experiment_a.cpp … experiment_e.cpp, run_all_experiments.cpp
+  app/
+    cli.*  self_tests.*  demo.*  thread_benchmark.*
+```
 
 ## Kompilacja i uruchomienie
 
-Wymagany jest kompilator z obsługą C++17 (np. g++).
+Wymagany kompilator z obsługą C++17 i wątków (np. g++).
 
 ```bash
-g++ -std=c++17 -O2 -Wall -Wextra -o sim main.cpp
+make                      # buduje ./sim  (albo: cmake -B build && cmake --build build)
+# ręcznie: g++ -std=c++17 -O2 -Wall -Wextra -pthread -Isrc $(find src -name '*.cpp') -o sim
 
-./sim test         # testy poprawności
-./sim demo         # przykład na 10 procesach z wydrukiem wyników
-./sim experiments  # eksperymenty A–D -> pliki CSV
-./sim all          # wszystko po kolei (domyślnie)
+./sim test                # testy poprawności
+./sim demo                # przykład na 10 procesach
+./sim experiments         # eksperymenty A–E -> pliki CSV
+./sim all                 # test + demo + experiments (domyślnie)
+./sim threadtest          # test wielowątkowości: 1..X wątków
 ```
 
-Program zwraca kod 0, jeśli testy przeszły, i niezerowy w przeciwnym razie.
+Opcje (format `--nazwa=wartość`):
+
+| Opcja | Znaczenie | Domyślnie |
+|---|---|---|
+| `--threads=N` | liczba wątków roboczych dla testów i eksperymentów; `0` = wszystkie rdzenie | 1 |
+| `--max-threads=X` | górna granica trybu `threadtest` (sprawdza 1, 2, …, X); `0` = liczba rdzeni | liczba rdzeni |
+| `--cs-cost=N` | kara czasowa za każde przełączenie kontekstu; `0` = model idealny | 1 |
+| `--runs=N` | liczba losowych zestawów na konfigurację | 100 |
+| `--seed=N` | ziarno bazowe | 1000 |
+
+Przykłady: `./sim experiments --threads=8 --cs-cost=2`, `./sim threadtest --max-threads=16 --runs=200`.
+Program zwraca kod 0, jeśli testy przeszły, i niezerowy w przeciwnym razie (2 przy błędnych argumentach).
 
 ## Model symulacji
 
-- Jeden procesor i jedna kolejka procesów gotowych.
-- Czas jest całkowitoliczbowy i symulowany matematycznie: proces o `remainingTime = 10`, który dostaje kwant 3, ma po turze `remainingTime = 7`.
-- Czasy przyjścia i wykonania są znane z góry i generowane programowo. To uproszczenie względem rzeczywistych systemów, w których czasy wykonania nie są dokładnie znane.
-- Round Robin, SRTF i adaptacyjny RR są wywłaszczające. FCFS i SJF nie są.
-- Procesor może być bezczynny, gdy żaden proces nie jest gotowy. Zegar przeskakuje wtedy do najbliższego przyjścia.
+- Jeden procesor i jedna kolejka procesów gotowych. Czas jest całkowitoliczbowy.
+- Czasy przyjścia i wykonania są znane z góry (uproszczenie względem realnych systemów).
+- RR, SRTF, adaptacyjny RR i priorytetowy z wywłaszczaniem są wywłaszczające. FCFS, SJF i priorytetowy bez wywłaszczania nie są.
+- Procesor może być bezczynny; zegar przeskakuje wtedy do najbliższego przyjścia.
 
-### Struktura `Process`
+### Przełączenie kontekstu i kara czasowa
 
-| Pole | Znaczenie |
-|---|---|
-| `id` | identyfikator procesu |
-| `arrivalTime` | czas przyjścia do kolejki |
-| `burstTime` | początkowy wymagany czas wykonania |
-| `remainingTime` | pozostały czas wykonania |
-| `startTime` | pierwsze uruchomienie (−1, dopóki proces nie wystartował) |
-| `completionTime` | czas zakończenia |
+Przełączenie liczymy, gdy procesor zaczyna wykonywać proces **inny** niż ostatnio wykonywany. Nie liczymy pierwszego uruchomienia ani bezczynności.
+
+Każde przełączenie **kosztuje `contextSwitchCost` jednostek czasu**, w których procesor nie wykonuje żadnego procesu. Konsekwencje:
+
+- `startTime` to chwila faktycznego ruszenia procesu, czyli już po karze (czas odpowiedzi ją zawiera).
+- Kara wchodzi do czasu oczekiwania (`W = C − A − B`), bo nie jest częścią `B`.
+- `makespan ≥ suma burstów + liczba_przełączeń · koszt`. Ten niezmiennik sprawdza `validate`.
+- Gdy w trakcie przełączenia przyjdzie lepszy proces (SRTF, priorytetowy z wywłaszczaniem), dispatcher przełącza się ponownie, z kolejną karą.
+- W RR liczba gotowych procesów `N` (dla kwantu adaptacyjnego) jest liczona na początku tury, przed karą.
+
+### Planowanie priorytetowe
+
+`runPriority(procs, preemptive)`: gotowe procesy trzymane są w `std::priority_queue`. Mniejsza liczba `priority` oznacza wyższy priorytet. Remis rozstrzyga kolejność przybycia, potem `id`. Generator losuje priorytety 1–5 z **osobnego** generatora liczb losowych, więc nie zmienia pozostałych danych (wyniki innych algorytmów z poprzedniej wersji są odtwarzalne). Algorytm może zagłodzić procesy o niskim priorytecie. Możliwe rozszerzenie: *aging*.
 
 ## Algorytmy
 
-Każda funkcja przyjmuje wektor procesów **przez kopię** (oryginalne dane wejściowe nie są modyfikowane, więc ten sam zestaw można uruchomić na wszystkich algorytmach) i zwraca `RunResult` (procesy z uzupełnionymi czasami oraz liczba przełączeń kontekstu).
+1. **FCFS** (`runFCFS`)
+2. **SJF** niewywłaszczający (`runSJF`)
+3. **SRTF** (`runSRTF`)
+4. **Priorytetowy** (`runPriority`, wariant `np` i `p`)
+5. **Round Robin** (`runRR(procs, q)`)
+6. **Adaptacyjny Round Robin** (`runAdaptiveRR(procs, q0, qmin)`): `q(N) = max(qmin, ceil(q0 / N))`, gdzie `N` to liczba procesów gotowych łącznie z wybieranym.
 
-1. **FCFS / FIFO** (`runFCFS`): procesy w kolejności przybycia, bez wywłaszczania.
-2. **SJF** (`runSJF`): niewywłaszczający. Po zwolnieniu procesora wybierany jest gotowy proces o najmniejszym `burstTime`. Remis rozstrzyga kolejność przybycia, a potem `id`.
-3. **SRTF** (`runSRTF`): wywłaszczająca wersja SJF (piąty, opcjonalny algorytm). Decyzja zapada przy każdym przyjściu i zakończeniu procesu, wybierany jest proces o najmniejszym `remainingTime`.
-4. **Round Robin** (`runRR(procs, q)`): stały kwant `q`. Proces, który się nie zakończył, wraca na koniec kolejki.
-5. **Adaptacyjny Round Robin** (`runAdaptiveRR(procs, q0, qmin)`): kwant zależy od liczby procesów gotowych.
+Każda funkcja przyjmuje wektor procesów przez kopię oraz `SimConfig` i zwraca `RunResult`.
 
-### Adaptacyjny kwant
+## Wielowątkowość
 
-```
-q(N) = max(qmin, ceil(q0 / N))
-```
+Równolegle liczone są **niezależne zestawy losowe** (`averageOverRuns`, testy losowe). Algorytmy są czystymi funkcjami, a każdy zestaw zapisuje wynik do własnego slotu. Sumowanie odbywa się potem w stałej kolejności, więc **wyniki są bitowo identyczne niezależnie od liczby wątków**. Weryfikują to test `./sim test` i tryb `threadtest`. Wyjątki z wątków (np. niepoprawny harmonogram) są przekazywane do wątku głównego.
 
-`N` to liczba procesów gotowych, **łącznie z aktualnie wybieranym**, liczona na początku każdej tury. Dla `q0 = 8` i `qmin = 1`:
-
-| N | 1 | 2 | 3 | 4 | 8 |
-|---|---|---|---|---|---|
-| q | 8 | 4 | 3 | 2 | 1 |
-
-Round Robin i jego wersja adaptacyjna korzystają z jednego silnika (`runRoundRobinGeneric`), który dostaje funkcję `N -> q`. Dzięki temu oba algorytmy różnią się wyłącznie regułą doboru kwantu.
-
-Szczegół implementacyjny: gdy w trakcie tury (lub w jej momencie zakończenia) przychodzą nowe procesy, trafiają do kolejki **przed** procesem wracającym z tej tury. Jest to standardowa konwencja dla RR.
+`./sim threadtest [--max-threads=X]` liczy to samo obciążenie (7 algorytmów × `--runs` zestawów, n = 400) na 1, 2, …, X wątkach. Wypisuje czas, przyspieszenie, efektywność i zgodność wyników z przebiegiem jednowątkowym:
 
 ## Wskaźniki jakości
 
-Dla każdego procesu (`C` – zakończenie, `A` – przyjście, `B` – czas wykonania, `S` – pierwsze uruchomienie):
-
-- czas przebywania w systemie: `T = C − A`
-- czas oczekiwania: `W = T − B`
-- czas odpowiedzi: `R = S − A`
-
-Program raportuje: średni czas oczekiwania (główne kryterium), średni czas przebywania, średni czas odpowiedzi, czas zakończenia całego zestawu (`makespan` = największe `C`, liczone od t = 0) oraz liczbę przełączeń kontekstu.
-
-### Definicja przełączenia kontekstu
-
-Przełączenie liczymy, gdy procesor zaczyna wykonywać proces **inny** niż ten, który wykonywał się jako ostatni. Nie liczymy pierwszego uruchomienia ani czasu bezczynności. Kolejne tury tego samego procesu pod rząd (np. gdy został sam w kolejce) nie są przełączeniem.
+`T = C − A`, `W = T − B`, `R = S − A`. Raportowane: średni czas oczekiwania (główne kryterium), przebywania, odpowiedzi, `makespan` i liczba przełączeń.
 
 ## Generator danych
 
-`generateProcesses(n, mix, seed)` używa `std::mt19937`, więc wyniki są powtarzalne dla danego ziarna.
-
-- Czas przyjścia: losowo (rozkład równomierny) z przedziału `[0, 2n]`.
-- Czas wykonania zależy od typu zestawu:
-  - `short`: 1–5,
-  - `long`: 10–30,
-  - `mixed`: 70% procesów krótkich i 30% długich.
-
-W eksperymentach każdy algorytm dostaje **dokładnie te same** zestawy (ziarno = `baseSeed + numer_powtórzenia`), a wyniki są uśredniane po 100 zestawach (`baseSeed = 1000`).
+`generateProcesses(n, mix, seed)` (`std::mt19937`): przyjście z `[0, 2n]`, czas wykonania `short` 1–5, `long` 10–30, `mixed` 70% krótkich i 30% długich, priorytet 1–5. W eksperymentach każdy algorytm dostaje te same zestawy (ziarno = `baseSeed + nr_powtórzenia`).
 
 ## Eksperymenty
 
 | Eksperyment | Plik | Co zmieniamy |
 |---|---|---|
-| A – liczba procesów | `results_A_process_count.csv` | `n` ∈ {10, 20, 50, 100, 200, 500}, zestaw `mixed` |
-| B – długość procesów | `results_B_burst_length.csv` | `short` / `long` / `mixed`, `n = 50` |
-| C – parametry kwantu | `results_C_quantum_params.csv` | RR: `q` ∈ {1, 2, 4, 8, 16, 32}. Adaptacyjny: `q0` ∈ {4, 8, 16, 32, 64} × `qmin` ∈ {1, 2, 4}. `n = 50`, `mixed` |
-| D – porównanie | `results_D_comparison.csv` | siatka `mix` × `n` ∈ {10, 50, 200} dla wszystkich algorytmów + zestawienie RR(8) vs adaptacyjny na ekranie |
-
-Domyślne parametry w A, B i D: `RR(q=8)` oraz `AdaptiveRR(q0=8, qmin=1)`.
-
-### Format CSV
-
-```
-experiment,scenario,n,mix,algorithm,runs,avg_waiting,avg_turnaround,avg_response,makespan,context_switches
-```
-
-Wszystkie wartości metryk są średnimi po `runs` zestawach. Plików można użyć bezpośrednio do wykresów (Excel, Python/pandas, gnuplot).
-
-## Poprawność i testy
-
-`./sim test` sprawdza m.in.:
-
-- FCFS i SJF na klasycznym przykładzie `(A,B) = (0,5), (1,3), (2,8), (3,6)`: średnie oczekiwanie 5,75 (FCFS) i 5,25 (SJF), `makespan` 22,
-- SRTF nie ma gorszego oczekiwania niż SJF na tym przykładzie,
-- obsługę bezczynności procesora (przerwa między procesami) dla wszystkich algorytmów,
-- RR z `q = 4` dla czasów 24, 3, 3 (średnie oczekiwanie 17/3, 3 przełączenia kontekstu),
-- tabelę adaptacyjnych kwantów 8, 4, 3, 2, 1,
-- 200 losowych zestawów × wszystkie algorytmy pod kątem niezmienników (`validate`): start nie wcześniej niż przyjście, zakończenie nie wcześniej niż `start + burst`, `makespan` nie mniejszy niż suma czasów wykonania.
-
-Ta sama kontrola `validate` działa w trakcie eksperymentów. Niepoprawny harmonogram przerywa program z komunikatem błędu.
+| A | `results_A_process_count.csv` | `n` ∈ {10, 20, 50, 100, 200, 500}, `mixed` |
+| B | `results_B_burst_length.csv` | `short` / `long` / `mixed`, `n = 50` |
+| C | `results_C_quantum_params.csv` | RR: `q` ∈ {1…32}; adaptacyjny: `q0` ∈ {4…64} × `qmin` ∈ {1, 2, 4} |
+| D | `results_D_comparison.csv` | `mix` × `n` ∈ {10, 50, 200}, wszystkie algorytmy + zestawienie RR(8) vs adaptacyjny |
+| **E** | `results_E_switch_cost.csv` | kara przełączenia ∈ {0, 1, 2, 4, 8}, `n = 50`, `mixed` |
 
