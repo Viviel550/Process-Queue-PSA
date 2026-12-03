@@ -118,15 +118,3 @@ Równolegle liczone są **niezależne zestawy losowe** (`averageOverRuns`, testy
 | D | `results_D_comparison.csv` | `mix` × `n` ∈ {10, 50, 200}, wszystkie algorytmy + zestawienie RR(8) vs adaptacyjny |
 | **E** | `results_E_switch_cost.csv` | kara przełączenia ∈ {0, 1, 2, 4, 8}, `n = 50`, `mixed` |
 
-Format CSV bez zmian: `experiment,scenario,n,mix,algorithm,runs,avg_waiting,avg_turnaround,avg_response,makespan,context_switches`.
-
-## Testy
-
-`./sim test` sprawdza m.in.: klasyczny przykład FCFS/SJF, SRTF ≤ SJF, bezczynność, RR(q=4), tabelę kwantów adaptacyjnych, **kolejność i wywłaszczanie w algorytmie priorytetowym** (oraz zgodność z FCFS przy równych priorytetach), **dokładne wartości przy karze przełączenia** (FCFS kara 2 → makespan 28, RR kara 1 → makespan 33, …), 200 losowych zestawów × wszystkie algorytmy dla kary 0 i 2 oraz **identyczność wyników dla 1 i wielu wątków**.
-
-
-## Ograniczenia i możliwe rozszerzenia
-
-- Kara przełączenia jest stała (nie zależy od procesu). Można ją uzależnić np. od rozmiaru stanu procesu.
-- SJF i SRTF mają złożoność O(n²). Można je przepisać na kolejkę priorytetową tak jak algorytm priorytetowy.
-- Aging w algorytmie priorytetowym, inne rozkłady przyjść, miary sprawiedliwości.
