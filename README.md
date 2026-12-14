@@ -17,7 +17,7 @@ src/
     metrics.*                     Metrics, computeMetrics, sameMetrics
     validate.*                    kontrola niezmienników harmonogramu
   algorithms/
-    fcfs.*  sjf.*  srtf.*  priority.*
+    fcfs.*  sjf.*  srtf.*  priority.* hrrn.*
     round_robin_engine.*          wspólny silnik RR (funkcja N -> q)
     round_robin.*  adaptive_round_robin.*
     algo_registry.*               struct Algo, defaultAlgos, makeRR, makeAdaptiveRR
@@ -98,7 +98,7 @@ Każda funkcja przyjmuje wektor procesów przez kopię oraz `SimConfig` i zwraca
 
 Równolegle liczone są **niezależne zestawy losowe** (`averageOverRuns`, testy losowe). Algorytmy są czystymi funkcjami, a każdy zestaw zapisuje wynik do własnego slotu. Sumowanie odbywa się potem w stałej kolejności, więc **wyniki są bitowo identyczne niezależnie od liczby wątków**. Weryfikują to test `./sim test` i tryb `threadtest`. Wyjątki z wątków (np. niepoprawny harmonogram) są przekazywane do wątku głównego.
 
-`./sim threadtest [--max-threads=X]` liczy to samo obciążenie (7 algorytmów × `--runs` zestawów, n = 400) na 1, 2, …, X wątkach. Wypisuje czas, przyspieszenie, efektywność i zgodność wyników z przebiegiem jednowątkowym:
+`./sim threadtest [--max-threads=X]` liczy to samo obciążenie (8 algorytmów × `--runs` zestawów, n = 400) na 1, 2, …, X wątkach. Wypisuje czas, przyspieszenie, efektywność i zgodność wyników z przebiegiem jednowątkowym:
 
 ## Wskaźniki jakości
 

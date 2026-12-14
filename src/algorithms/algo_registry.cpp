@@ -6,6 +6,7 @@
 #include "algorithms/round_robin.h"
 #include "algorithms/sjf.h"
 #include "algorithms/srtf.h"
+#include "algorithms/hrrn.h"
 
 Algo makeRR(int q, const SimConfig& sim) {
     return {"RR(q=" + std::to_string(q) + ")",
@@ -18,11 +19,13 @@ Algo makeAdaptiveRR(int q0, int qmin, const SimConfig& sim) {
 }
 
 std::vector<Algo> defaultAlgos(const SimConfig& sim, int rrQ, int q0, int qmin, bool withSRTF,
-                               bool withPriority) {
+                               bool withPriority, bool withHRRN) {
     std::vector<Algo> a;
     a.push_back({"FCFS", [sim](const std::vector<Process>& p) { return runFCFS(p, sim); }});
     a.push_back({"SJF", [sim](const std::vector<Process>& p) { return runSJF(p, sim); }});
     if (withSRTF) a.push_back({"SRTF", [sim](const std::vector<Process>& p) { return runSRTF(p, sim); }});
+    if (withHRRN) a.push_back({"HRRN", [sim](const std::vector<Process>& p) { return runHRRN(p, sim); }});
+
     if (withPriority) {
         a.push_back({"Priority(np)", [sim](const std::vector<Process>& p) { return runPriority(p, false, sim); }});
         a.push_back({"Priority(p)", [sim](const std::vector<Process>& p) { return runPriority(p, true, sim); }});

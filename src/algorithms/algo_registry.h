@@ -17,4 +17,4 @@ Algo makeRR(int q, const SimConfig& sim);
 Algo makeAdaptiveRR(int q0, int qmin, const SimConfig& sim);
 
 std::vector<Algo> defaultAlgos(const SimConfig& sim, int rrQ = 8, int q0 = 8, int qmin = 1,
-                               bool withSRTF = true, bool withPriority = true);
+                               bool withSRTF = true, bool withPriority = true, bool withHRRN = true);

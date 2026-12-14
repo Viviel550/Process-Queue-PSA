@@ -13,6 +13,7 @@
 #include "algorithms/round_robin.h"
 #include "algorithms/sjf.h"
 #include "algorithms/srtf.h"
+#include "algorithms/hrrn.h"
 #include "core/metrics.h"
 #include "core/validate.h"
 #include "experiments/average_runs.h"
@@ -65,12 +66,36 @@ int runSelfTests(const ExperimentConfig& cfg) {
     check(validate(sr), "SRTF: harmonogram poprawny");
     check(computeMetrics(sr).avgWaiting <= sm.avgWaiting + 1e-9, "SRTF: oczekiwanie <= SJF");
 
+    // ---- Kara za przelaczenie kontekstu ----
+    SimConfig cost1, cost2;
+    cost1.contextSwitchCost = 1;
+    cost2.contextSwitchCost = 2;
+
+    // ---- HRRN ----
+    const auto hr = runHRRN(ps);  // t=5: P2 RR=7/3 -> P2; t=8: P4 11/6 > P3 14/8 -> P4, potem P3
+    check(validate(hr) && near(computeMetrics(hr).avgWaiting, 5.25) && completionOf(hr, 2) == 8 &&
+              completionOf(hr, 4) == 14 && completionOf(hr, 3) == 22,
+          "HRRN: kolejnosc 1 -> 2 -> 4 -> 3, srednie oczekiwanie 5.25");
+    {
+        std::vector<Process> h(3);  // t=4: P2 RR=1.5 > P3 RR=1 -> HRRN wybiera P2, SJF wybralby P3
+        h[0] = {1, 0, 4, 4, -1, -1, 0};
+        h[1] = {2, 1, 6, 6, -1, -1, 0};
+        h[2] = {3, 4, 3, 3, -1, -1, 0};
+        const auto hh = runHRRN(h);
+        const auto hs = runSJF(h);
+        check(completionOf(hh, 2) == 10 && completionOf(hh, 3) == 13 && completionOf(hs, 3) == 7,
+              "HRRN: dlugo czekajacy P2 wyprzedza krotszy P3 (SJF odwrotnie)");
+        const auto hc = runHRRN(h, cost2);
+        check(validate(hc) && hc.contextSwitches == 2 && near(computeMetrics(hc).makespan, 17),
+              "HRRN, kara 2: makespan = 13 + 2*2 = 17");
+    }
+
     // Bezczynnosc procesora
     std::vector<Process> gap(2);
     gap[0] = {1, 0, 3, 3, -1, -1, 0};
     gap[1] = {2, 10, 2, 2, -1, -1, 0};
     for (const auto& r : {runFCFS(gap), runSJF(gap), runSRTF(gap), runPriority(gap, false), runPriority(gap, true),
-                          runRR(gap, 2), runAdaptiveRR(gap, 8, 1)}) {
+                          runRR(gap, 2), runAdaptiveRR(gap, 8, 1), runHRRN(gap)}) {
         check(validate(r) && r.procs[1].completionTime == 12, "bezczynnosc procesora: P2 konczy sie w t=12");
     }
 
@@ -111,10 +136,6 @@ int runSelfTests(const ExperimentConfig& cfg) {
         check(same, "Priority(np): przy rownych priorytetach zachowuje sie jak FCFS");
     }
 
-    // ---- Kara za przelaczenie kontekstu ----
-    SimConfig cost1, cost2;
-    cost1.contextSwitchCost = 1;
-    cost2.contextSwitchCost = 2;
 
     const auto fcc = runFCFS(ps, cost2);  // 3 przelaczenia * 2 = 6
     check(fcc.contextSwitches == 3 && fcc.overheadTime == 6 && near(computeMetrics(fcc).makespan, 28) &&
